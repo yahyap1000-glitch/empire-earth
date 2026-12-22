@@ -9,6 +9,7 @@ var state := State.new()
 var playing := false
 var selected := ""
 var confirm_cell := ""
+var goods := 0
 var cam := Camera3D.new()
 var focus := Vector3.ZERO
 var houses := Node3D.new()
@@ -127,7 +128,7 @@ func _play(load_save: bool) -> void:
 	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	panel.offset_left = -464
 	panel.offset_right = -24
-	panel.offset_top = 70
+	panel.offset_top = 90
 	playing = true
 	selected = ""
 	marker.visible = false
@@ -160,6 +161,10 @@ func _refresh_ui() -> void:
 	for k in State.RES:
 		line.append("%s %d" % [State.NAMES[k], state.res[k]])
 	top.text = "   ".join(line) + "   السعة %d" % state.capacity()
+	var net := state.food_rate()
+	top.text += "\nالغذاء %+.1f/ث" % net
+	if net < 0.0 and state.res.food < 1.0:
+		top.text += " - مجاعة! الإنتاج إلى النصف"
 	_clear(panel)
 	_button(panel, "حفظ", state.save_game)
 	_button(panel, "القائمة", func(): state.save_game(); _menu())
@@ -176,8 +181,15 @@ func _refresh_ui() -> void:
 	_label(panel, "%s - المستوى %d" % [d.name, b.level])
 	if d.produces != "":
 		_label(panel, "الإنتاج: %.1f %s/ث" % [d.rate * b.level, State.NAMES[d.produces]])
-	else:
+	elif b.type == "store":
 		_label(panel, "يزيد السعة 500 لكل مستوى")
+	if b.type == "hall":
+		_button(panel, "الضرائب: " + State.TAXES[state.tax].name, _cycle_tax)
+	if b.type == "market" and b.level > 0:
+		var kind: String = ["wood", "stone", "iron", "food"][goods]
+		_button(panel, "السلعة: " + State.NAMES[kind], _cycle_goods)
+		_button(panel, "بيع 100 مقابل %d ذهب" % state.sell_price(), _trade.bind(kind, true), state.res[kind] >= 100)
+		_button(panel, "شراء 100 مقابل 40 ذهب", _trade.bind(kind, false), state.res.gold >= 40)
 	if b.done > 0.0:
 		_label(panel, "جارٍ البناء: %d ث" % ceili(b.done - state.last))
 	elif b.level < State.MAX_LEVEL:
@@ -194,6 +206,22 @@ func _build(type: String) -> void:
 	if state.start(selected, type, Time.get_unix_time_from_system()):
 		state.save_game()
 		_refresh_village()
+	_refresh_ui()
+
+func _cycle_tax() -> void:
+	state.tick(Time.get_unix_time_from_system())
+	state.tax = (state.tax + 1) % 3
+	state.save_game()
+	_refresh_ui()
+
+func _cycle_goods() -> void:
+	goods = (goods + 1) % 4
+	_refresh_ui()
+
+func _trade(kind: String, selling: bool) -> void:
+	state.tick(Time.get_unix_time_from_system())
+	if state.trade(kind, selling):
+		state.save_game()
 	_refresh_ui()
 
 func _demolish() -> void:

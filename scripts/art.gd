@@ -67,6 +67,10 @@ static func building(p: Node, type: String, level: int, at: Vector3) -> void:
 			cone(p, 0.85, 0.15, h + 0.5, "5d5a57", at + Vector3(-0.1, (h + 0.5) / 2, -0.1))
 			box(p, Vector3(0.45, 0.45, 0.3), "17120f", at + Vector3(-0.1, 0.22, 0.6))
 			box(p, Vector3(0.35, 0.25, 0.45), "8a4a2a", at + Vector3(0.6, 0.18, 0.5))
+		"market":
+			for x in [-0.4, 0.4]:
+				for z in [-0.4, 0.4]:
+					house(p, at + Vector3(x, 0, z), 0.5, h * 0.6, 0.4, "c9a36a", "b0392f" if x == z else "2f6a9a")
 		"store":
 			house(p, at + Vector3(-0.15, 0, 0), 1.0, h, 1.5, "b08d5f", "5a3b28")
 			for z in [-0.4, 0.0, 0.4]:

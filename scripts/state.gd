@@ -9,7 +9,10 @@ const MAX_LEVEL := 5
 const BUILDERS := 2
 const OFFLINE_CAP := 8 * 3600
 # produces = units per second per level
+const TAXES := [{"name": "منخفضة", "gold": 0.5, "work": 1.15}, {"name": "عادية", "gold": 1.0, "work": 1.0}, {"name": "مرتفعة", "gold": 1.8, "work": 0.8}]
+const EAT := 0.15
 const DEFS := {
+	"market": {"name": "سوق", "produces": "", "rate": 0.0, "cost": {"wood": 120, "stone": 100}, "time": 20, "color": "a33f6b"},
 	"hall": {"name": "دار البلدية", "produces": "gold", "rate": 0.2, "cost": {"wood": 200, "stone": 200}, "time": 30, "color": "b5523b"},
 	"farm": {"name": "مزرعة", "produces": "food", "rate": 1.0, "cost": {"wood": 60, "stone": 20}, "time": 10, "color": "d9b44a"},
 	"lumber": {"name": "منشرة", "produces": "wood", "rate": 1.0, "cost": {"wood": 40, "stone": 40}, "time": 10, "color": "6b4a2b"},
@@ -21,11 +24,13 @@ const DEFS := {
 var res := {}
 var buildings := {}  # "x,z" -> {type, level, done}
 var last := 0.0
+var tax := 1
 
 func new_game(now: float) -> void:
 	res = {"wood": 300.0, "stone": 300.0, "iron": 150.0, "food": 200.0, "gold": 50.0}
 	buildings = {"0,0": {"type": "hall", "level": 1, "done": 0.0}}
 	last = now
+	tax = 1
 
 func capacity() -> float:
 	var total := 1000.0
@@ -80,18 +85,65 @@ func tick(now: float) -> bool:
 	last = maxf(last, now)
 	return changed
 
+## Food is consumed by workshops; with none left, other production halves.
 func _produce(seconds: float) -> void:
+	var net := food_rate()
+	var fed := seconds
+	if net < 0.0:
+		fed = minf(seconds, res.food / -net)
+	_apply(fed, 1.0)
+	_apply(seconds - fed, 0.5)
+	res.food = clampf(res.food + net * seconds, 0.0, capacity())
+
+func _apply(seconds: float, fed: float) -> void:
 	var cap := capacity()
 	for b in buildings.values():
 		var k: String = DEFS[b.type].produces
-		if k != "" and b.level > 0:
-			res[k] = minf(cap, res[k] + DEFS[b.type].rate * b.level * seconds)
+		if k == "" or k == "food" or b.level == 0:
+			continue
+		var mult: float = TAXES[tax].gold if k == "gold" else TAXES[tax].work
+		res[k] = minf(cap, res[k] + DEFS[b.type].rate * b.level * mult * fed * seconds)
+
+func food_rate() -> float:
+	var total := 0.0
+	for b in buildings.values():
+		if b.type == "farm":
+			total += DEFS.farm.rate * b.level * TAXES[tax].work
+		elif b.type != "hall":
+			total -= EAT * b.level
+	return total
+
+func market_level() -> int:
+	var best := 0
+	for b in buildings.values():
+		if b.type == "market":
+			best = maxi(best, b.level)
+	return best
+
+func sell_price() -> int:
+	return 18 + 2 * market_level()
+
+## Sell 100 units for gold, or buy 100 units for 40 gold.
+func trade(kind: String, selling: bool) -> bool:
+	if market_level() == 0 or kind == "gold":
+		return false
+	if selling:
+		if res[kind] < 100 or res.gold + sell_price() > capacity():
+			return false
+		res[kind] -= 100
+		res.gold += sell_price()
+	else:
+		if res.gold < 40 or res[kind] + 100 > capacity():
+			return false
+		res.gold -= 40
+		res[kind] += 100
+	return true
 
 func save_game(path := PATH) -> bool:
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last}))
+	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax}))
 	f.close()
 	if _read(path) != null:
 		DirAccess.copy_absolute(path, path + ".bak")
@@ -104,6 +156,7 @@ func load_game(path := PATH) -> bool:
 			res = d.res
 			buildings = d.buildings
 			last = d.last
+			tax = clampi(int(d.get("tax", 1)), 0, 2)
 			for b in buildings.values():
 				b.level = int(b.level)
 			return true
