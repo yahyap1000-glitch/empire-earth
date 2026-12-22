@@ -14,6 +14,8 @@ var show_army := false
 var formation := 0
 var report := {}
 var field := Node3D.new()
+var overlay: PanelContainer
+var target := -1
 var soldiers := Node3D.new()
 var people := Node3D.new()
 var cam := Camera3D.new()
@@ -151,6 +153,7 @@ func _play(load_save: bool) -> void:
 	top = _label(ui, "")
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	top.offset_top = 12
+	top.offset_right = -470
 	panel = VBoxContainer.new()
 	ui.add_child(panel)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
@@ -160,6 +163,14 @@ func _play(load_save: bool) -> void:
 	panel.offset_top = 90
 	playing = true
 	selected = ""
+	overlay = PanelContainer.new()
+	ui.add_child(overlay)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.offset_top = 90
+	overlay.visible = false
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color("1f2620")
+	overlay.add_theme_stylebox_override("panel", back)
 	marker.visible = false
 	_clear(people)
 	_end_battle()
@@ -207,6 +218,8 @@ func _refresh_ui() -> void:
 		top.text += " - ابنِ بيوتاً!"
 	if net < 0.0 and state.res.food < 1.0:
 		top.text += " - مجاعة! الإنتاج إلى النصف"
+	if overlay.visible:
+		_draw_map()
 	_clear(panel)
 	if not report.is_empty():
 		_show_report()
@@ -221,14 +234,7 @@ func _refresh_ui() -> void:
 			total += state.army[k]
 		_label(panel, "جيشك (%d):\n%s" % [total, _list(state.army)])
 		_label(panel, "قيد التدريب: %d" % state.queue.size())
-		if state.camp > State.CAMPS:
-			_label(panel, "انتصرت على كل المعسكرات!")
-			return
-		_label(panel, "معسكر العدو %d:\n%s" % [state.camp, _list(State.Battle.camp_army(state.camp))])
-		if state.camp >= 3:
-			_label(panel, "له أسوار - المنجنيق يبطلها")
-		_button(panel, "التشكيل: " + State.Battle.FORMATIONS[formation].name, _cycle_formation)
-		_button(panel, "هجوم!", _attack, total > 0)
+		_button(panel, "خريطة العالم", _toggle_map)
 		return
 	if selected == "":
 		return
@@ -317,8 +323,65 @@ func _cycle_formation() -> void:
 	formation = (formation + 1) % 3
 	_refresh_ui()
 
+func _toggle_map() -> void:
+	overlay.visible = not overlay.visible
+	target = -1
+	_refresh_ui()
+
+func _pick(i: int) -> void:
+	target = i
+	_refresh_ui()
+
+func _draw_map() -> void:
+	_clear(overlay)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 30)
+	overlay.add_child(row)
+	var grid := GridContainer.new()
+	grid.columns = 5
+	row.add_child(grid)
+	for i in 25:
+		var mine: bool = i in state.owned
+		var kind: String = State.World.KINDS[State.World.LAYOUT[i]]
+		var text := "%s\n%s" % [kind, "أرضك" if mine else "قوة %d" % State.World.level_of(i)]
+		if i == State.World.HOME:
+			text = "قريتك"
+		var b := Button.new()
+		b.text = text
+		b.custom_minimum_size = Vector2(150, 112)
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("3f7a3a") if mine else Color(State.World.OWNERS[State.World.owner_of(i)].color)
+		if i == target:
+			style.border_color = Color("f2e6a0")
+			style.set_border_width_all(6)
+		for state_name in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(state_name, style)
+		b.pressed.connect(_pick.bind(i))
+		grid.add_child(b)
+	var info := VBoxContainer.new()
+	info.custom_minimum_size.x = 460
+	row.add_child(info)
+	if target >= 0 and not target in state.owned:
+		var level := State.World.level_of(target)
+		_label(info, State.World.OWNERS[State.World.owner_of(target)].name)
+		_label(info, "العدو:\n" + _list(State.Battle.camp_army(level)))
+		if level >= 3:
+			_label(info, "له أسوار - المنجنيق يبطلها")
+		_label(info, "مكافأة: +10%% %s" % State.NAMES[State.World.LAYOUT[target]])
+		_label(info, "جيشك:\n" + _list(state.army))
+		_button(info, "التشكيل: " + State.Battle.FORMATIONS[formation].name, _cycle_formation)
+		if state.reachable(target):
+			_button(info, "هجوم!", _attack, state.army.values().any(func(n): return n > 0))
+		else:
+			_label(info, "بعيدة - احتل أرضاً مجاورة أولاً")
+	else:
+		_label(info, "اختر أرضاً لغزوها\nأراضيك: %d / 25" % state.owned.size())
+	_button(info, "إغلاق الخريطة", _toggle_map)
+
 func _attack() -> void:
-	report = state.attack(formation, Time.get_unix_time_from_system())
+	overlay.visible = false
+	report = state.attack(target, formation, Time.get_unix_time_from_system())
 	state.save_game()
 	_refresh_village()
 	_show_battle()

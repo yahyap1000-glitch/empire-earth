@@ -3,7 +3,7 @@ extends RefCounted
 
 const Battle = preload("res://scripts/battle.gd")
 const VERSION := 1
-const CAMPS := 10
+const World = preload("res://scripts/world.gd")
 const PATH := "user://save.json"
 const RES := ["wood", "stone", "iron", "food", "gold"]
 const NAMES := {"wood": "خشب", "stone": "حجر", "iron": "حديد", "food": "غذاء", "gold": "ذهب"}
@@ -42,7 +42,7 @@ var res := {}
 var buildings := {}  # "x,z" -> {type, level, done}
 var last := 0.0
 var tax := 1
-var camp := 1
+var owned := [World.HOME]
 var army := {}
 var queue := []  # {unit, done}, sorted per training building
 
@@ -51,7 +51,7 @@ func new_game(now: float) -> void:
 	buildings = {"0,0": {"type": "hall", "level": 1, "done": 0.0}}
 	last = now
 	tax = 1
-	camp = 1
+	owned = [World.HOME]
 	army = {}
 	queue = []
 
@@ -133,7 +133,7 @@ func _apply(seconds: float, fed: float) -> void:
 		if k == "" or k == "food" or b.level == 0:
 			continue
 		var mult: float = TAXES[tax].gold if k == "gold" else TAXES[tax].work * staff()
-		res[k] = minf(cap, res[k] + DEFS[b.type].rate * b.level * mult * fed * seconds)
+		res[k] = minf(cap, res[k] + DEFS[b.type].rate * b.level * mult * bonus(k) * fed * seconds)
 
 func population() -> int:
 	var total := 5
@@ -157,7 +157,7 @@ func food_rate() -> float:
 	var total := 0.0
 	for b in buildings.values():
 		if b.type == "farm":
-			total += DEFS.farm.rate * b.level * TAXES[tax].work * staff()
+			total += DEFS.farm.rate * b.level * TAXES[tax].work * staff() * bonus("food")
 		elif b.type != "hall":
 			total -= EAT * b.level
 	for k in army:
@@ -193,20 +193,28 @@ func train(unit: String, now: float) -> bool:
 func queued(at: String) -> int:
 	return queue.filter(func(q): return UNITS[q.unit].at == at).size()
 
-## Sends the whole army against the current enemy camp.
-func attack(formation: int, now: float) -> Dictionary:
+## Each owned territory adds 10% to its resource.
+func bonus(kind: String) -> float:
+	return 1.0 + 0.1 * owned.filter(func(i): return i != World.HOME and World.LAYOUT[i] == kind).size()
+
+func reachable(target: int) -> bool:
+	return not target in owned and owned.any(func(i): return World.adjacent(i, target))
+
+## Sends the whole army against a neighbouring territory.
+func attack(target: int, formation: int, now: float) -> Dictionary:
 	tick(now)
-	var result := Battle.fight(UNITS, army, camp, formation)
+	var level := World.level_of(target)
+	var result := Battle.fight(UNITS, army, level, formation)
 	result["sent"] = army.duplicate()
-	result["level"] = camp
+	result["level"] = level
 	army = result.left.duplicate()
 	if result.won:
 		var loot := {"wood": 150, "stone": 150, "iron": 80, "food": 100, "gold": 50}
 		for k in loot:
-			loot[k] *= camp
+			loot[k] *= level
 			res[k] = minf(capacity(), res[k] + loot[k])
 		result["loot"] = loot
-		camp += 1
+		owned.append(target)
 	return result
 
 func market_level() -> int:
@@ -239,7 +247,7 @@ func save_game(path := PATH) -> bool:
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax, "camp": camp, "army": army, "queue": queue}))
+	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax, "owned": owned, "army": army, "queue": queue}))
 	f.close()
 	if _read(path) != null:
 		DirAccess.copy_absolute(path, path + ".bak")
@@ -255,7 +263,7 @@ func load_game(path := PATH) -> bool:
 			tax = clampi(int(d.get("tax", 1)), 0, 2)
 			for b in buildings.values():
 				b.level = int(b.level)
-			camp = int(d.get("camp", 1))
+			owned = d.get("owned", [World.HOME]).map(func(i): return int(i))
 			army = {}
 			for k in d.get("army", {}):
 				if UNITS.has(k):
