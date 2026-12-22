@@ -1,12 +1,14 @@
 extends Node3D
 
 const State = preload("res://scripts/state.gd")
+const Art = preload("res://scripts/art.gd")
 const SIZE := 2.0
 const HALF := 3
 
 var state := State.new()
 var playing := false
 var selected := ""
+var confirm_cell := ""
 var cam := Camera3D.new()
 var focus := Vector3.ZERO
 var houses := Node3D.new()
@@ -34,46 +36,23 @@ func _ready() -> void:
 	ui.theme = theme
 	_menu()
 
-func _mesh(mesh: Mesh, color: String, pos: Vector3, parent: Node = self) -> MeshInstance3D:
-	var m := MeshInstance3D.new()
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(color)
-	mat.roughness = 0.9
-	m.mesh = mesh
-	m.material_override = mat
-	m.position = pos
-	parent.add_child(m)
-	return m
-
-func _box(size: Vector3) -> BoxMesh:
-	var b := BoxMesh.new()
-	b.size = size
-	return b
-
 func _world() -> void:
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
 	env.environment.background_color = Color("8fb4c9")
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color("9aa4b5")
+	env.environment.ambient_light_color = Color("8a93a8")
+	env.environment.ambient_light_energy = 0.6
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, 30, 0)
 	sun.shadow_enabled = true
 	add_child(sun)
-	_mesh(_box(Vector3(60, 0.2, 60)), "5d8a45", Vector3(0, -0.1, 0))
-	for x in range(-HALF, HALF + 1):
-		for z in range(-HALF, HALF + 1):
-			_mesh(_box(Vector3(SIZE - 0.15, 0.04, SIZE - 0.15)), "79995a", Vector3(x * SIZE, 0.01, z * SIZE))
-	var leaves := CylinderMesh.new()
-	leaves.top_radius = 0.0
-	leaves.bottom_radius = 0.8
-	leaves.height = 2.2
-	for i in 40:
-		var p := Vector3.RIGHT.rotated(Vector3.UP, i * TAU / 40) * (11.0 + i % 4)
-		_mesh(leaves, "2f5d34", p + Vector3(0, 1.1, 0))
-	marker = _mesh(_box(Vector3(SIZE, 0.06, SIZE)), "f2e6a0", Vector3.ZERO)
+	Art.terrain(self, HALF, SIZE)
+	var plate := BoxMesh.new()
+	plate.size = Vector3(SIZE, 0.06, SIZE)
+	marker = Art.part(self, plate, "f2e6a0", Vector3.ZERO)
 	marker.visible = false
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.size = 18
@@ -160,14 +139,11 @@ func _refresh_village() -> void:
 	for cell in state.buildings:
 		var b: Dictionary = state.buildings[cell]
 		var p := _pos(cell)
-		var h: float = 0.3 if b.level == 0 else 0.6 + 0.3 * b.level
-		_mesh(_box(Vector3(1.4, h, 1.4)), State.DEFS[b.type].color, p + Vector3(0, h / 2, 0), houses)
-		if b.level > 0:
-			var roof := PrismMesh.new()
-			roof.size = Vector3(1.6, 0.8, 1.6)
-			_mesh(roof, "7a2e22", p + Vector3(0, h + 0.4, 0), houses)
+		Art.building(houses, b.type, b.level, p)
 		if b.done > 0.0:
-			_mesh(_box(Vector3(0.15, 2.5, 0.15)), "c9a15a", p + Vector3(0.8, 1.25, 0.8), houses)
+			for dx in [-0.8, 0.8]:
+				for dz in [-0.8, 0.8]:
+					Art.box(houses, Vector3(0.08, 1.3, 0.08), "c9a15a", p + Vector3(dx, 0.65, dz))
 
 func _pos(cell: String) -> Vector3:
 	var a := cell.split(",")
@@ -207,6 +183,8 @@ func _refresh_ui() -> void:
 	elif b.level < State.MAX_LEVEL:
 		_label(panel, "الترقية: %s - %d ث" % [_price(state.cost(b.type, b.level)), d.time * (b.level + 1)])
 		_button(panel, "ترقية", _build.bind(b.type), free and _afford(b.type, b.level))
+	if b.type != "hall" and b.done == 0.0:
+		_button(panel, "تأكيد الهدم" if confirm_cell == selected else "هدم (استرداد النصف)", _demolish)
 
 func _afford(type: String, level: int) -> bool:
 	var c := state.cost(type, level)
@@ -215,6 +193,21 @@ func _afford(type: String, level: int) -> bool:
 func _build(type: String) -> void:
 	if state.start(selected, type, Time.get_unix_time_from_system()):
 		state.save_game()
+		_refresh_village()
+	_refresh_ui()
+
+func _demolish() -> void:
+	if confirm_cell != selected:
+		confirm_cell = selected
+	else:
+		state.tick(Time.get_unix_time_from_system())
+		var b: Dictionary = state.buildings[selected]
+		var back := state.cost(b.type, b.level - 1)
+		state.buildings.erase(selected)
+		for k in back:
+			state.res[k] = minf(state.capacity(), state.res[k] + back[k] / 2)
+		state.save_game()
+		confirm_cell = ""
 		_refresh_village()
 	_refresh_ui()
 
@@ -271,6 +264,7 @@ func _ground(screen: Vector2):
 	return Plane(Vector3.UP, 0.0).intersects_ray(cam.project_ray_origin(screen), cam.project_ray_normal(screen))
 
 func _tap(screen: Vector2) -> void:
+	confirm_cell = ""
 	var p = _ground(screen)
 	if p == null:
 		return
