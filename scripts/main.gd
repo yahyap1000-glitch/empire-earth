@@ -27,9 +27,10 @@ func _ready() -> void:
 	layer.add_child(ui)
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ui.layout_direction = Control.LAYOUT_DIRECTION_RTL
 	var theme := Theme.new()
 	theme.default_font_size = 26
+	theme.set_constant("outline_size", "Label", 6)
+	theme.set_color("font_outline_color", "Label", Color.BLACK)
 	ui.theme = theme
 	_menu()
 
@@ -93,13 +94,14 @@ func _button(parent: Node, text: String, action: Callable, enabled := true) -> v
 	var b := Button.new()
 	b.text = text
 	b.disabled = not enabled
-	b.custom_minimum_size = Vector2(280, 64)
+	b.custom_minimum_size = Vector2(440, 64)
 	b.pressed.connect(action)
 	parent.add_child(b)
 
 func _label(parent: Node, text: String) -> Label:
 	var l := Label.new()
 	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	parent.add_child(l)
 	return l
 
@@ -138,10 +140,15 @@ func _play(load_save: bool) -> void:
 		state.save_game()
 	_clear(ui)
 	top = _label(ui, "")
-	top.position = Vector2(24, 16)
+	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top.offset_top = 12
 	panel = VBoxContainer.new()
 	ui.add_child(panel)
-	panel.position = Vector2(24, 80)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.offset_left = -464
+	panel.offset_right = -24
+	panel.offset_top = 70
 	playing = true
 	selected = ""
 	marker.visible = false
