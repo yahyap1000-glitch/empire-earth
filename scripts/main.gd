@@ -10,6 +10,8 @@ var playing := false
 var selected := ""
 var confirm_cell := ""
 var goods := 0
+var show_army := false
+var soldiers := Node3D.new()
 var people := Node3D.new()
 var cam := Camera3D.new()
 var focus := Vector3.ZERO
@@ -27,6 +29,7 @@ func _ready() -> void:
 	_world()
 	add_child(houses)
 	add_child(people)
+	add_child(soldiers)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	layer.add_child(ui)
@@ -72,13 +75,33 @@ func _clear(node: Node) -> void:
 		node.remove_child(c)
 		c.queue_free()
 
-func _button(parent: Node, text: String, action: Callable, enabled := true) -> void:
+func _button(parent: Node, text: String, action: Callable, enabled := true) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.disabled = not enabled
 	b.custom_minimum_size = Vector2(440, 60)
 	b.pressed.connect(action)
 	parent.add_child(b)
+	return b
+
+func _grid(columns: int) -> GridContainer:
+	var g := GridContainer.new()
+	g.columns = columns
+	panel.add_child(g)
+	return g
+
+func _small(b: Button) -> void:
+	b.custom_minimum_size = Vector2(290, 76)
+	b.add_theme_font_size_override("font_size", 22)
+
+func _toggle_army() -> void:
+	show_army = not show_army
+	_refresh_ui()
+
+func _train(unit: String) -> void:
+	if state.train(unit, Time.get_unix_time_from_system()):
+		state.save_game()
+	_refresh_ui()
 
 func _label(parent: Node, text: String) -> Label:
 	var l := Label.new()
@@ -140,6 +163,14 @@ func _play(load_save: bool) -> void:
 
 func _refresh_village() -> void:
 	_clear(houses)
+	_clear(soldiers)
+	var n := 0
+	for k in state.army:
+		for i in state.army[k]:
+			if n < 36:
+				var at := Vector3(-6.5 + (n % 12) * 1.1, 0, 8.0 + (n / 12) * 0.9)
+				Art.soldier(soldiers, k, at)
+				n += 1
 	for cell in state.buildings:
 		var b: Dictionary = state.buildings[cell]
 		var p := _pos(cell)
@@ -172,15 +203,27 @@ func _refresh_ui() -> void:
 	if net < 0.0 and state.res.food < 1.0:
 		top.text += " - مجاعة! الإنتاج إلى النصف"
 	_clear(panel)
-	_button(panel, "حفظ", state.save_game)
-	_button(panel, "القائمة", func(): state.save_game(); _menu())
+	var bar := _grid(3)
+	_button(bar, "حفظ", state.save_game).custom_minimum_size.x = 144
+	_button(bar, "القائمة", func(): state.save_game(); _menu()).custom_minimum_size.x = 144
+	_button(bar, "الجيش", _toggle_army).custom_minimum_size.x = 144
+	if show_army:
+		var total := 0
+		for k in state.army:
+			total += state.army[k]
+			_label(panel, "%s: %d" % [State.UNITS[k].name, state.army[k]])
+		_label(panel, "المجموع %d - يأكلون %.2f غذاء/ث" % [total, total * 0.02])
+		_label(panel, "قيد التدريب: %d" % state.queue.size())
+		return
 	if selected == "":
 		return
 	var free := state.busy() < State.BUILDERS
 	if not state.buildings.has(selected):
+		var grid := _grid(2)
 		for type in State.DEFS:
 			if type != "hall":
-				_button(panel, "%s (%s)" % [State.DEFS[type].name, _price(state.cost(type, 0))], _build.bind(type), free and _afford(type, 0))
+				var text := "%s\n%s" % [State.DEFS[type].name, _price(state.cost(type, 0))]
+				_small(_button(grid, text, _build.bind(type), free and _afford(type, 0)))
 		return
 	var b: Dictionary = state.buildings[selected]
 	var d: Dictionary = State.DEFS[b.type]
@@ -191,6 +234,16 @@ func _refresh_ui() -> void:
 		_label(panel, "يزيد السعة 500 لكل مستوى")
 	elif b.type == "house":
 		_label(panel, "يضيف 5 سكان لكل مستوى")
+	var units := State.UNITS.keys().filter(func(k): return State.UNITS[k].at == b.type)
+	if not units.is_empty() and b.level > 0:
+		var grid := _grid(2)
+		for k in units:
+			var u: Dictionary = State.UNITS[k]
+			var text := "%s\n%s" % [u.name, _price(u.cost)]
+			var ok: bool = state.queued(b.type) < 10 and u.cost.keys().all(func(r): return state.res[r] >= u.cost[r])
+			_small(_button(grid, text, _train.bind(k), ok))
+			_label(grid, "صحة %d هجوم %d\nدفاع %d سرعة %.1f\nقوي ضد %s" % [u.hp, u.atk, u.def, u.speed, u.beats]).add_theme_font_size_override("font_size", 20)
+		_label(panel, "في الطابور: %d / 10" % state.queued(b.type))
 	if b.type == "hall":
 		_button(panel, "الضرائب: " + State.TAXES[state.tax].name, _cycle_tax)
 	if b.type == "market" and b.level > 0:
@@ -324,6 +377,7 @@ func _ground(screen: Vector2):
 
 func _tap(screen: Vector2) -> void:
 	confirm_cell = ""
+	show_army = false
 	var p = _ground(screen)
 	if p == null:
 		return

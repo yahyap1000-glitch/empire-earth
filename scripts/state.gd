@@ -11,7 +11,21 @@ const OFFLINE_CAP := 8 * 3600
 # produces = units per second per level
 const TAXES := [{"name": "منخفضة", "gold": 0.5, "work": 1.15}, {"name": "عادية", "gold": 1.0, "work": 1.0}, {"name": "مرتفعة", "gold": 1.8, "work": 0.8}]
 const EAT := 0.15
+const UNITS := {
+	"spear": {"name": "رمّاح", "at": "barracks", "hp": 60, "atk": 8, "def": 12, "speed": 1.0, "cost": {"wood": 30, "food": 30}, "time": 8, "beats": "الفرسان"},
+	"sword": {"name": "سيّاف", "at": "barracks", "hp": 80, "atk": 14, "def": 10, "speed": 0.9, "cost": {"iron": 30, "food": 30, "gold": 5}, "time": 12, "beats": "الرماحين"},
+	"archer": {"name": "رامي سهام", "at": "range", "hp": 45, "atk": 12, "def": 5, "speed": 1.0, "cost": {"wood": 40, "food": 20}, "time": 10, "beats": "الرماحين"},
+	"crossbow": {"name": "رامي قوس", "at": "range", "hp": 50, "atk": 18, "def": 6, "speed": 0.8, "cost": {"wood": 40, "iron": 30, "gold": 5}, "time": 15, "beats": "السيافين"},
+	"scout": {"name": "كشّاف", "at": "stable", "hp": 40, "atk": 5, "def": 4, "speed": 2.0, "cost": {"food": 40, "gold": 5}, "time": 10, "beats": "لا أحد"},
+	"light": {"name": "فارس خفيف", "at": "stable", "hp": 90, "atk": 15, "def": 8, "speed": 1.7, "cost": {"food": 60, "iron": 20, "gold": 10}, "time": 18, "beats": "الرماة"},
+	"heavy": {"name": "فارس ثقيل", "at": "stable", "hp": 150, "atk": 24, "def": 18, "speed": 1.3, "cost": {"food": 90, "iron": 60, "gold": 25}, "time": 30, "beats": "السيافين"},
+	"catapult": {"name": "منجنيق", "at": "siege", "hp": 120, "atk": 40, "def": 4, "speed": 0.5, "cost": {"wood": 150, "iron": 60, "gold": 30}, "time": 40, "beats": "الأسوار"},
+}
 const DEFS := {
+	"barracks": {"name": "ثكنة", "produces": "", "rate": 0.0, "cost": {"wood": 120, "stone": 80}, "time": 15, "color": "777777"},
+	"range": {"name": "ميدان رماية", "produces": "", "rate": 0.0, "cost": {"wood": 140, "stone": 60}, "time": 18, "color": "777777"},
+	"stable": {"name": "إسطبل", "produces": "", "rate": 0.0, "cost": {"wood": 180, "stone": 100}, "time": 22, "color": "777777"},
+	"siege": {"name": "ورشة حصار", "produces": "", "rate": 0.0, "cost": {"wood": 250, "stone": 150}, "time": 30, "color": "777777"},
 	"house": {"name": "بيت سكني", "produces": "", "rate": 0.0, "cost": {"wood": 50, "stone": 30}, "time": 8, "color": "d8cbb0"},
 	"market": {"name": "سوق", "produces": "", "rate": 0.0, "cost": {"wood": 120, "stone": 100}, "time": 20, "color": "a33f6b"},
 	"hall": {"name": "دار البلدية", "produces": "gold", "rate": 0.2, "cost": {"wood": 200, "stone": 200}, "time": 30, "color": "b5523b"},
@@ -26,12 +40,16 @@ var res := {}
 var buildings := {}  # "x,z" -> {type, level, done}
 var last := 0.0
 var tax := 1
+var army := {}
+var queue := []  # {unit, done}, sorted per training building
 
 func new_game(now: float) -> void:
 	res = {"wood": 300.0, "stone": 300.0, "iron": 150.0, "food": 200.0, "gold": 50.0}
 	buildings = {"0,0": {"type": "hall", "level": 1, "done": 0.0}}
 	last = now
 	tax = 1
+	army = {}
+	queue = []
 
 func capacity() -> float:
 	var total := 1000.0
@@ -73,6 +91,9 @@ func tick(now: float) -> bool:
 	for b in buildings.values():
 		if b.done > 0.0 and b.done <= now:
 			ends.append(b.done)
+	for q in queue:
+		if q.done <= now:
+			ends.append(q.done)
 	ends.sort()
 	ends.append(now)
 	for e in ends:
@@ -82,6 +103,11 @@ func tick(now: float) -> bool:
 			if b.done > 0.0 and b.done <= e:
 				b.level += 1
 				b.done = 0.0
+				changed = true
+		for q in queue.duplicate():
+			if q.done <= e:
+				army[q.unit] = army.get(q.unit, 0) + 1
+				queue.erase(q)
 				changed = true
 	last = maxf(last, now)
 	return changed
@@ -130,7 +156,38 @@ func food_rate() -> float:
 			total += DEFS.farm.rate * b.level * TAXES[tax].work * staff()
 		elif b.type != "hall":
 			total -= EAT * b.level
+	for k in army:
+		total -= 0.02 * army[k]
 	return total
+
+func level_of(type: String) -> int:
+	var best := 0
+	for b in buildings.values():
+		if b.type == type:
+			best = maxi(best, b.level)
+	return best
+
+## Queues one soldier. Higher building levels train faster.
+func train(unit: String, now: float) -> bool:
+	tick(now)
+	var u: Dictionary = UNITS[unit]
+	var level := level_of(u.at)
+	if level == 0 or queued(u.at) >= 10:
+		return false
+	for k in u.cost:
+		if res[k] < u.cost[k]:
+			return false
+	var start_at := now
+	for q in queue:
+		if UNITS[q.unit].at == u.at:
+			start_at = maxf(start_at, q.done)
+	for k in u.cost:
+		res[k] -= u.cost[k]
+	queue.append({"unit": unit, "done": start_at + u.time / (1.0 + 0.2 * (level - 1))})
+	return true
+
+func queued(at: String) -> int:
+	return queue.filter(func(q): return UNITS[q.unit].at == at).size()
 
 func market_level() -> int:
 	var best := 0
@@ -162,7 +219,7 @@ func save_game(path := PATH) -> bool:
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax}))
+	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax, "army": army, "queue": queue}))
 	f.close()
 	if _read(path) != null:
 		DirAccess.copy_absolute(path, path + ".bak")
@@ -178,6 +235,11 @@ func load_game(path := PATH) -> bool:
 			tax = clampi(int(d.get("tax", 1)), 0, 2)
 			for b in buildings.values():
 				b.level = int(b.level)
+			army = {}
+			for k in d.get("army", {}):
+				if UNITS.has(k):
+					army[k] = int(d.army[k])
+			queue = d.get("queue", []).filter(func(q): return UNITS.has(q.get("unit")))
 			return true
 	return false
 

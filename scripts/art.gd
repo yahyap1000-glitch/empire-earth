@@ -51,12 +51,47 @@ static func person(p: Node, index: int) -> Node3D:
 	part(root, head, "e0ac7e", Vector3(0, 0.43, 0))
 	return root
 
+static func soldier(p: Node, type: String, at: Vector3) -> void:
+	if type == "catapult":
+		box(p, Vector3(0.7, 0.2, 0.5), "6b4a2b", at + Vector3(0, 0.2, 0))
+		cone(p, 0.05, 0.05, 0.9, "8a6035", at + Vector3(0, 0.55, 0), Vector3(0, 0, 45))
+		return
+	var colors := {"spear": "2e7d4f", "sword": "b03a2e", "archer": "7a5c1e", "crossbow": "5b3a7a", "scout": "c9a227", "light": "2e5fb0", "heavy": "5a6270"}
+	var lift := 0.0
+	if type in ["scout", "light", "heavy"]:
+		lift = 0.3
+		box(p, Vector3(0.22, 0.24, 0.6), "5a3820", at + Vector3(0, 0.27, 0))
+		box(p, Vector3(0.14, 0.3, 0.16), "5a3820", at + Vector3(0, 0.47, 0.32))
+	var body := person(p, 0)
+	body.position = at + Vector3(0, lift, 0)
+	cone(body, 0.14, 0.09, 0.31, colors[type], Vector3(0, 0.2, 0))
+	cone(body, 0.11, 0.0, 0.13, "9aa0a6", Vector3(0, 0.53, 0))
+	if type in ["spear", "heavy", "light"]:
+		box(body, Vector3(0.03, 0.8, 0.03), "8a6035", Vector3(0.16, 0.4, 0))
+
 static func building(p: Node, type: String, level: int, at: Vector3) -> void:
 	if level == 0:
 		box(p, Vector3(1.5, 0.15, 1.5), "8a7a60", at + Vector3(0, 0.1, 0))
 		return
 	var h := 0.45 + 0.1 * level
 	match type:
+		"barracks":
+			house(p, at, 1.4, h, 0.9, "9a9288", "7a2e22")
+			box(p, Vector3(0.05, 1.3, 0.05), "6b4a2b", at + Vector3(0.7, 0.65, 0.65))
+			box(p, Vector3(0.45, 0.28, 0.03), "c0392b", at + Vector3(0.47, 1.15, 0.65))
+		"range":
+			house(p, at + Vector3(-0.3, 0, -0.3), 0.8, h, 0.8, "8a6a45", "3f6b45")
+			for z in [0.1, 0.55]:
+				cone(p, 0.22, 0.22, 0.08, "e8e0d0", at + Vector3(0.5, 0.35, z), Vector3(0, 0, 90))
+				cone(p, 0.09, 0.09, 0.1, "c0392b", at + Vector3(0.51, 0.35, z), Vector3(0, 0, 90))
+		"stable":
+			house(p, at + Vector3(0, 0, -0.3), 1.5, h, 0.7, "7a4a28", "c2a14a")
+			for x in [-0.7, -0.23, 0.23, 0.7]:
+				box(p, Vector3(0.07, 0.4, 0.07), "8a6035", at + Vector3(x, 0.2, 0.65))
+			box(p, Vector3(1.5, 0.06, 0.05), "8a6035", at + Vector3(0, 0.33, 0.65))
+		"siege":
+			house(p, at + Vector3(-0.3, 0, -0.2), 0.8, h + 0.1, 1.0, "6e665c", "3b3b3b")
+			soldier(p, "catapult", at + Vector3(0.4, 0, 0.45))
 		"house":
 			house(p, at, 0.9, h, 0.9, "e3d5b8", "b5652f")
 		"hall":
