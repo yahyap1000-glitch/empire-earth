@@ -19,5 +19,12 @@ func _init() -> void:
 	check(s.save_game("user://t.json"), "save")
 	var t := State.new()
 	check(t.load_game("user://t.json") and t.buildings["1,0"].level == 1, "load")
+	var army := {"spear": 10}
+	var foe: Dictionary = State.Battle.camp_army(1)
+	var one: Dictionary = State.Battle.fight(State.UNITS, State.UNITS, army, foe, 1.0, 0)
+	check(one == State.Battle.fight(State.UNITS, State.UNITS, army, foe, 1.0, 0), "battle deterministic")
+	check(one.won, "strong army wins")
+	s.slot = 2
+	check(s.slot_path() == "user://save2.json", "slot path")
 	print("failures: %d" % failed)
 	quit(failed)
