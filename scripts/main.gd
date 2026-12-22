@@ -12,6 +12,11 @@ var confirm_cell := ""
 var goods := 0
 var view := ""
 var military := false
+var quality := 2
+var sound := true
+var sun := DirectionalLight3D.new()
+var player := AudioStreamPlayer.new()
+var day := 0.0
 var formation := 0
 var report := {}
 var field := Node3D.new()
@@ -34,6 +39,12 @@ var autosave := 0.0
 
 func _ready() -> void:
 	_world()
+	add_child(player)
+	var cfg := ConfigFile.new()
+	if cfg.load("user://settings.cfg") == OK:
+		quality = cfg.get_value("s", "quality", 2)
+		sound = cfg.get_value("s", "sound", true)
+	_apply_settings()
 	add_child(houses)
 	add_child(people)
 	add_child(soldiers)
@@ -59,7 +70,6 @@ func _world() -> void:
 	env.environment.ambient_light_color = Color("8a93a8")
 	env.environment.ambient_light_energy = 0.6
 	add_child(env)
-	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, 30, 0)
 	sun.shadow_enabled = true
 	add_child(sun)
@@ -88,6 +98,7 @@ func _button(parent: Node, text: String, action: Callable, enabled := true) -> B
 	b.text = text
 	b.disabled = not enabled
 	b.custom_minimum_size = Vector2(440, 60)
+	b.pressed.connect(_beep.bind(660.0, 0.05))
 	b.pressed.connect(action)
 	parent.add_child(b)
 	return b
@@ -174,12 +185,15 @@ func _menu() -> void:
 	var box := VBoxContainer.new()
 	ui.add_child(box)
 	_label(box, "إمبراطورية الحرب")
+	_button(box, "الخانة: %d من 3" % state.slot, _next_slot)
 	_button(box, "لعبة جديدة", _confirm_new)
-	_button(box, "تحميل اللعبة", _play.bind(true), FileAccess.file_exists(State.PATH))
+	_button(box, "تحميل اللعبة", _play.bind(true), FileAccess.file_exists(state.slot_path()))
+	_button(box, "الرسوم: " + ["منخفضة", "متوسطة", "عالية"][quality], _set_option.bind(true))
+	_button(box, "الصوت: " + ("يعمل" if sound else "مغلق"), _set_option.bind(false))
 	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 
 func _confirm_new() -> void:
-	if not FileAccess.file_exists(State.PATH):
+	if not FileAccess.file_exists(state.slot_path()):
 		_play(false)
 		return
 	_clear(ui)
@@ -191,13 +205,21 @@ func _confirm_new() -> void:
 	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 
 func _play(load_save: bool) -> void:
+	var welcome := ""
 	var now := Time.get_unix_time_from_system()
 	if load_save:
 		if not state.load_game():
 			_menu()
 			_label(ui, "ملف الحفظ تالف")
 			return
+		var before: Dictionary = state.res.duplicate()
+		var away := now - state.last
 		state.tick(now)
+		if away > 60.0:
+			var gains := {}
+			for k in before:
+				gains[k] = int(state.res[k] - before[k])
+			welcome = "أثناء غيابك: " + _price(gains)
 	else:
 		state.new_game(now)
 		state.save_game()
@@ -227,6 +249,7 @@ func _play(load_save: bool) -> void:
 	news.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	news.offset_top = -48
 	news.offset_right = -470
+	news.text = welcome
 	marker.visible = false
 	_clear(people)
 	_end_battle()
@@ -521,7 +544,51 @@ func _demolish() -> void:
 		_refresh_village()
 	_refresh_ui()
 
+func _next_slot() -> void:
+	state.slot = state.slot % 3 + 1
+	_menu()
+
+func _set_option(graphics: bool) -> void:
+	if graphics:
+		quality = (quality + 1) % 3
+	else:
+		sound = not sound
+	var cfg := ConfigFile.new()
+	cfg.set_value("s", "quality", quality)
+	cfg.set_value("s", "sound", sound)
+	cfg.save("user://settings.cfg")
+	_apply_settings()
+	_menu()
+
+func _apply_settings() -> void:
+	sun.shadow_enabled = quality == 2
+	get_viewport().scaling_3d_scale = 0.75 if quality == 0 else 1.0
+	Engine.max_fps = 30 if quality == 0 else 60
+
+## Short generated tone, so no audio files are needed.
+func _beep(pitch: float, seconds: float) -> void:
+	if not sound:
+		return
+	var rate := 22050
+	var count := int(rate * seconds)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	for i in count:
+		var fade := 1.0 - float(i) / count
+		data.encode_s16(i * 2, int(sin(TAU * pitch * i / rate) * 6000.0 * fade))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	player.stream = wav
+	player.play()
+
 func _process(delta: float) -> void:
+	# A five minute day; night never gets too dark to play.
+	day = fmod(day + delta / 300.0, 1.0)
+	var light := 0.65 + 0.35 * cos(day * TAU) if quality > 0 else 1.0
+	sun.light_energy = light
+	sun.light_color = Color("7f95d0").lerp(Color("fff3dc"), light)
 	if not playing:
 		return
 	_walk(delta)
@@ -535,6 +602,7 @@ func _process(delta: float) -> void:
 		if report.is_empty():
 			var message := state.ai_update(now)
 			if message != "":
+				_beep(220.0, 0.5)
 				news.text = message
 				state.save_game()
 				_refresh_village()

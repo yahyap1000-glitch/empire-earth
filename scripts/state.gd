@@ -43,6 +43,7 @@ const DEFS := {
 	"store": {"name": "مخزن", "produces": "", "rate": 0.0, "cost": {"wood": 100, "stone": 80}, "time": 15, "color": "8a6d4b"},
 }
 
+var slot := 1
 var res := {}
 var buildings := {}  # "x,z" -> {type, level, done}
 var last := 0.0
@@ -359,7 +360,12 @@ func trade(kind: String, selling: bool) -> bool:
 		res[kind] += 100
 	return true
 
-func save_game(path := PATH) -> bool:
+func slot_path() -> String:
+	return PATH if slot == 1 else "user://save%d.json" % slot
+
+func save_game(path := "") -> bool:
+	if path == "":
+		path = slot_path()
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
 		return false
@@ -369,7 +375,9 @@ func save_game(path := PATH) -> bool:
 		DirAccess.copy_absolute(path, path + ".bak")
 	return DirAccess.rename_absolute(path + ".tmp", path) == OK
 
-func load_game(path := PATH) -> bool:
+func load_game(path := "") -> bool:
+	if path == "":
+		path = slot_path()
 	for p in [path, path + ".bak"]:
 		var d = _read(p)
 		if d != null:
