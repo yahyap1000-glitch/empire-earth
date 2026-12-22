@@ -16,6 +16,7 @@ var report := {}
 var field := Node3D.new()
 var overlay: PanelContainer
 var target := -1
+var news: Label
 var soldiers := Node3D.new()
 var people := Node3D.new()
 var cam := Camera3D.new()
@@ -171,6 +172,10 @@ func _play(load_save: bool) -> void:
 	var back := StyleBoxFlat.new()
 	back.bg_color = Color("1f2620")
 	overlay.add_theme_stylebox_override("panel", back)
+	news = _label(ui, "")
+	news.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	news.offset_top = -48
+	news.offset_right = -470
 	marker.visible = false
 	_clear(people)
 	_end_battle()
@@ -235,6 +240,7 @@ func _refresh_ui() -> void:
 		_label(panel, "جيشك (%d):\n%s" % [total, _list(state.army)])
 		_label(panel, "قيد التدريب: %d" % state.queue.size())
 		_button(panel, "خريطة العالم", _toggle_map)
+		_button(panel, "الصعوبة: " + State.AI.DIFFICULTY[state.difficulty].name, _cycle_difficulty)
 		return
 	if selected == "":
 		return
@@ -323,6 +329,11 @@ func _cycle_formation() -> void:
 	formation = (formation + 1) % 3
 	_refresh_ui()
 
+func _cycle_difficulty() -> void:
+	state.difficulty = (state.difficulty + 1) % 3
+	state.save_game()
+	_refresh_ui()
+
 func _toggle_map() -> void:
 	overlay.visible = not overlay.visible
 	target = -1
@@ -344,14 +355,14 @@ func _draw_map() -> void:
 	for i in 25:
 		var mine: bool = i in state.owned
 		var kind: String = State.World.KINDS[State.World.LAYOUT[i]]
-		var text := "%s\n%s" % [kind, "أرضك" if mine else "قوة %d" % State.World.level_of(i)]
+		var text := "%s\n%s" % [kind, "أرضك" if mine else "قوة %d" % state.level_at(i)]
 		if i == State.World.HOME:
 			text = "قريتك"
 		var b := Button.new()
 		b.text = text
 		b.custom_minimum_size = Vector2(150, 112)
 		var style := StyleBoxFlat.new()
-		style.bg_color = Color("3f7a3a") if mine else Color(State.World.OWNERS[State.World.owner_of(i)].color)
+		style.bg_color = Color("3f7a3a") if mine else Color(State.World.OWNERS[state.owners[i]].color if state.owners[i] != "me" else "3f7a3a")
 		if i == target:
 			style.border_color = Color("f2e6a0")
 			style.set_border_width_all(6)
@@ -363,8 +374,8 @@ func _draw_map() -> void:
 	info.custom_minimum_size.x = 460
 	row.add_child(info)
 	if target >= 0 and not target in state.owned:
-		var level := State.World.level_of(target)
-		_label(info, State.World.OWNERS[State.World.owner_of(target)].name)
+		var level := state.level_at(target)
+		_label(info, State.World.OWNERS[state.owners[target]].name)
 		_label(info, "العدو:\n" + _list(State.Battle.camp_army(level)))
 		if level >= 3:
 			_label(info, "له أسوار - المنجنيق يبطلها")
@@ -458,8 +469,15 @@ func _process(delta: float) -> void:
 	autosave += delta
 	if clock >= 1.0:
 		clock = 0.0
-		if state.tick(Time.get_unix_time_from_system()):
+		var now := Time.get_unix_time_from_system()
+		if state.tick(now):
 			_refresh_village()
+		if report.is_empty():
+			var message := state.ai_update(now)
+			if message != "":
+				news.text = message
+				state.save_game()
+				_refresh_village()
 		# Don't rebuild buttons while a finger is down.
 		if touches.is_empty():
 			_refresh_ui()

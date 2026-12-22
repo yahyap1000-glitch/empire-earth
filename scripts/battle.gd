@@ -16,12 +16,12 @@ static func camp_army(level: int) -> Dictionary:
 		army["heavy"] = level - 4
 	return army
 
-static func fight(units: Dictionary, army: Dictionary, level: int, formation: int) -> Dictionary:
+static func fight(units: Dictionary, army: Dictionary, defenders: Dictionary, wall: float, formation: int) -> Dictionary:
 	var a := _pool(units, army)
-	var d := _pool(units, camp_army(level))
+	var d := _pool(units, defenders)
 	var start := _total(a)
 	var f: Dictionary = FORMATIONS[formation]
-	var walls: float = 1.4 if level >= 3 and army.get("catapult", 0) == 0 else 1.0
+	var walls: float = 1.0 if army.get("catapult", 0) > 0 else wall
 	var rounds := 0
 	while rounds < 40 and _total(d) > 0.0 and _total(a) > start * 0.35:
 		var to_d := _damage(units, a, d, f.atk, walls)

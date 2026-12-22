@@ -2,6 +2,7 @@ extends RefCounted
 ## Economy, construction and saving. No scene dependencies, so it is testable.
 
 const Battle = preload("res://scripts/battle.gd")
+const AI = preload("res://scripts/ai.gd")
 const VERSION := 1
 const World = preload("res://scripts/world.gd")
 const PATH := "user://save.json"
@@ -24,6 +25,8 @@ const UNITS := {
 	"catapult": {"name": "منجنيق", "at": "siege", "hp": 120, "atk": 40, "def": 4, "speed": 0.5, "cost": {"wood": 150, "iron": 60, "gold": 30}, "time": 40, "beats": "الأسوار"},
 }
 const DEFS := {
+	"wall": {"name": "سور", "produces": "", "rate": 0.0, "cost": {"stone": 200, "wood": 60}, "time": 20, "color": "888888"},
+	"tower": {"name": "برج مراقبة", "produces": "", "rate": 0.0, "cost": {"stone": 120, "wood": 100, "iron": 40}, "time": 20, "color": "888888"},
 	"barracks": {"name": "ثكنة", "produces": "", "rate": 0.0, "cost": {"wood": 120, "stone": 80}, "time": 15, "color": "777777"},
 	"range": {"name": "ميدان رماية", "produces": "", "rate": 0.0, "cost": {"wood": 140, "stone": 60}, "time": 18, "color": "777777"},
 	"stable": {"name": "إسطبل", "produces": "", "rate": 0.0, "cost": {"wood": 180, "stone": 100}, "time": 22, "color": "777777"},
@@ -43,6 +46,11 @@ var buildings := {}  # "x,z" -> {type, level, done}
 var last := 0.0
 var tax := 1
 var owned := [World.HOME]
+var owners := []
+var realms := {}
+var raid := {}
+var difficulty := 1
+var next_ai := 0.0
 var army := {}
 var queue := []  # {unit, done}, sorted per training building
 
@@ -52,6 +60,7 @@ func new_game(now: float) -> void:
 	last = now
 	tax = 1
 	owned = [World.HOME]
+	_reset_world(now)
 	army = {}
 	queue = []
 
@@ -145,7 +154,7 @@ func population() -> int:
 func jobs() -> int:
 	var total := 0
 	for b in buildings.values():
-		if not b.type in ["hall", "house"]:
+		if not b.type in ["hall", "house", "wall"]:
 			total += 2 * b.level
 	return total
 
@@ -158,7 +167,7 @@ func food_rate() -> float:
 	for b in buildings.values():
 		if b.type == "farm":
 			total += DEFS.farm.rate * b.level * TAXES[tax].work * staff() * bonus("food")
-		elif b.type != "hall":
+		elif not b.type in ["hall", "wall"]:
 			total -= EAT * b.level
 	for k in army:
 		total -= 0.02 * army[k]
@@ -203,8 +212,8 @@ func reachable(target: int) -> bool:
 ## Sends the whole army against a neighbouring territory.
 func attack(target: int, formation: int, now: float) -> Dictionary:
 	tick(now)
-	var level := World.level_of(target)
-	var result := Battle.fight(UNITS, army, level, formation)
+	var level := level_at(target)
+	var result := Battle.fight(UNITS, army, Battle.camp_army(level), 1.4 if level >= 3 else 1.0, formation)
 	result["sent"] = army.duplicate()
 	result["level"] = level
 	army = result.left.duplicate()
@@ -215,7 +224,52 @@ func attack(target: int, formation: int, now: float) -> Dictionary:
 			res[k] = minf(capacity(), res[k] + loot[k])
 		result["loot"] = loot
 		owned.append(target)
+		owners[target] = "me"
 	return result
+
+func _reset_world(now: float) -> void:
+	owners = range(25).map(func(i): return "me" if i in owned else World.owner_of(i))
+	realms = {}
+	for name in AI.PLANS:
+		realms[name] = {"points": 0.0, "fort": 0}
+	raid = {}
+	next_ai = now + 300.0
+
+func level_at(i: int) -> int:
+	var fort: int = realms[owners[i]].fort if realms.has(owners[i]) else 0
+	return mini(10, World.level_of(i) + fort)
+
+## Returns news to show, or "". Kingdoms pause while the game is closed.
+func ai_update(now: float) -> String:
+	if not raid.is_empty() and now >= raid.at:
+		return _defend(now)
+	if now < next_ai:
+		return ""
+	next_ai = now + AI.STEP
+	return AI.step(self, now)
+
+func _defend(now: float) -> String:
+	tick(now)
+	var target := int(raid.target)
+	var by: String = raid.by
+	raid = {}
+	var attackers := Battle.camp_army(clampi(owned.size() / 3 + difficulty, 1, 8))
+	var defenders := army.duplicate()
+	defenders["archer"] = defenders.get("archer", 0) + 3 * level_of("tower")
+	var result := Battle.fight(UNITS, attackers, defenders, 1.0 + 0.3 * level_of("wall"), 0)
+	for k in army:
+		army[k] = mini(army[k], result.enemy.get(k, 0))
+	var who: String = World.OWNERS[by].name
+	if not result.won:
+		res.gold = minf(capacity(), res.gold + 50)
+		return "صددت هجوم %s! +50 ذهب" % who
+	if target != World.HOME:
+		owned.erase(target)
+		owners[target] = by
+		return "%s انتزعت منك أرضاً" % who
+	for k in res:
+		res[k] *= 0.7
+	return "%s نهبت قريتك" % who
 
 func market_level() -> int:
 	var best := 0
@@ -247,7 +301,7 @@ func save_game(path := PATH) -> bool:
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax, "owned": owned, "army": army, "queue": queue}))
+	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax, "owned": owned, "owners": owners, "realms": realms, "raid": raid, "difficulty": difficulty, "army": army, "queue": queue}))
 	f.close()
 	if _read(path) != null:
 		DirAccess.copy_absolute(path, path + ".bak")
@@ -264,6 +318,12 @@ func load_game(path := PATH) -> bool:
 			for b in buildings.values():
 				b.level = int(b.level)
 			owned = d.get("owned", [World.HOME]).map(func(i): return int(i))
+			_reset_world(Time.get_unix_time_from_system())
+			if d.get("owners", []).size() == 25:
+				owners = d.owners
+				realms = d.realms
+				raid = d.raid
+				difficulty = clampi(int(d.difficulty), 0, 2)
 			army = {}
 			for k in d.get("army", {}):
 				if UNITS.has(k):
