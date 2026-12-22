@@ -1,7 +1,9 @@
 extends RefCounted
 ## Economy, construction and saving. No scene dependencies, so it is testable.
 
+const Battle = preload("res://scripts/battle.gd")
 const VERSION := 1
+const CAMPS := 10
 const PATH := "user://save.json"
 const RES := ["wood", "stone", "iron", "food", "gold"]
 const NAMES := {"wood": "خشب", "stone": "حجر", "iron": "حديد", "food": "غذاء", "gold": "ذهب"}
@@ -40,6 +42,7 @@ var res := {}
 var buildings := {}  # "x,z" -> {type, level, done}
 var last := 0.0
 var tax := 1
+var camp := 1
 var army := {}
 var queue := []  # {unit, done}, sorted per training building
 
@@ -48,6 +51,7 @@ func new_game(now: float) -> void:
 	buildings = {"0,0": {"type": "hall", "level": 1, "done": 0.0}}
 	last = now
 	tax = 1
+	camp = 1
 	army = {}
 	queue = []
 
@@ -189,6 +193,22 @@ func train(unit: String, now: float) -> bool:
 func queued(at: String) -> int:
 	return queue.filter(func(q): return UNITS[q.unit].at == at).size()
 
+## Sends the whole army against the current enemy camp.
+func attack(formation: int, now: float) -> Dictionary:
+	tick(now)
+	var result := Battle.fight(UNITS, army, camp, formation)
+	result["sent"] = army.duplicate()
+	result["level"] = camp
+	army = result.left.duplicate()
+	if result.won:
+		var loot := {"wood": 150, "stone": 150, "iron": 80, "food": 100, "gold": 50}
+		for k in loot:
+			loot[k] *= camp
+			res[k] = minf(capacity(), res[k] + loot[k])
+		result["loot"] = loot
+		camp += 1
+	return result
+
 func market_level() -> int:
 	var best := 0
 	for b in buildings.values():
@@ -219,7 +239,7 @@ func save_game(path := PATH) -> bool:
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax, "army": army, "queue": queue}))
+	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax, "camp": camp, "army": army, "queue": queue}))
 	f.close()
 	if _read(path) != null:
 		DirAccess.copy_absolute(path, path + ".bak")
@@ -235,6 +255,7 @@ func load_game(path := PATH) -> bool:
 			tax = clampi(int(d.get("tax", 1)), 0, 2)
 			for b in buildings.values():
 				b.level = int(b.level)
+			camp = int(d.get("camp", 1))
 			army = {}
 			for k in d.get("army", {}):
 				if UNITS.has(k):

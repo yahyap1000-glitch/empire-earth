@@ -11,6 +11,9 @@ var selected := ""
 var confirm_cell := ""
 var goods := 0
 var show_army := false
+var formation := 0
+var report := {}
+var field := Node3D.new()
 var soldiers := Node3D.new()
 var people := Node3D.new()
 var cam := Camera3D.new()
@@ -30,6 +33,7 @@ func _ready() -> void:
 	add_child(houses)
 	add_child(people)
 	add_child(soldiers)
+	add_child(field)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	layer.add_child(ui)
@@ -91,8 +95,8 @@ func _grid(columns: int) -> GridContainer:
 	return g
 
 func _small(b: Button) -> void:
-	b.custom_minimum_size = Vector2(290, 76)
-	b.add_theme_font_size_override("font_size", 22)
+	b.custom_minimum_size = Vector2(290, 66)
+	b.add_theme_font_size_override("font_size", 20)
 
 func _toggle_army() -> void:
 	show_army = not show_army
@@ -158,6 +162,7 @@ func _play(load_save: bool) -> void:
 	selected = ""
 	marker.visible = false
 	_clear(people)
+	_end_battle()
 	_refresh_village()
 	_refresh_ui()
 
@@ -203,6 +208,9 @@ func _refresh_ui() -> void:
 	if net < 0.0 and state.res.food < 1.0:
 		top.text += " - مجاعة! الإنتاج إلى النصف"
 	_clear(panel)
+	if not report.is_empty():
+		_show_report()
+		return
 	var bar := _grid(3)
 	_button(bar, "حفظ", state.save_game).custom_minimum_size.x = 144
 	_button(bar, "القائمة", func(): state.save_game(); _menu()).custom_minimum_size.x = 144
@@ -211,9 +219,16 @@ func _refresh_ui() -> void:
 		var total := 0
 		for k in state.army:
 			total += state.army[k]
-			_label(panel, "%s: %d" % [State.UNITS[k].name, state.army[k]])
-		_label(panel, "المجموع %d - يأكلون %.2f غذاء/ث" % [total, total * 0.02])
+		_label(panel, "جيشك (%d):\n%s" % [total, _list(state.army)])
 		_label(panel, "قيد التدريب: %d" % state.queue.size())
+		if state.camp > State.CAMPS:
+			_label(panel, "انتصرت على كل المعسكرات!")
+			return
+		_label(panel, "معسكر العدو %d:\n%s" % [state.camp, _list(State.Battle.camp_army(state.camp))])
+		if state.camp >= 3:
+			_label(panel, "له أسوار - المنجنيق يبطلها")
+		_button(panel, "التشكيل: " + State.Battle.FORMATIONS[formation].name, _cycle_formation)
+		_button(panel, "هجوم!", _attack, total > 0)
 		return
 	if selected == "":
 		return
@@ -242,7 +257,7 @@ func _refresh_ui() -> void:
 			var text := "%s\n%s" % [u.name, _price(u.cost)]
 			var ok: bool = state.queued(b.type) < 10 and u.cost.keys().all(func(r): return state.res[r] >= u.cost[r])
 			_small(_button(grid, text, _train.bind(k), ok))
-			_label(grid, "صحة %d هجوم %d\nدفاع %d سرعة %.1f\nقوي ضد %s" % [u.hp, u.atk, u.def, u.speed, u.beats]).add_theme_font_size_override("font_size", 20)
+			_label(grid, "صحة %d هجوم %d دفاع %d\nسرعة %.1f ضد %s" % [u.hp, u.atk, u.def, u.speed, u.beats]).add_theme_font_size_override("font_size", 18)
 		_label(panel, "في الطابور: %d / 10" % state.queued(b.type))
 	if b.type == "hall":
 		_button(panel, "الضرائب: " + State.TAXES[state.tax].name, _cycle_tax)
@@ -283,6 +298,78 @@ func _trade(kind: String, selling: bool) -> void:
 	state.tick(Time.get_unix_time_from_system())
 	if state.trade(kind, selling):
 		state.save_game()
+	_refresh_ui()
+
+func _list(army: Dictionary) -> String:
+	var lines := []
+	var row := []
+	for k in army:
+		if army[k] > 0:
+			row.append("%s %d" % [State.UNITS[k].name, army[k]])
+		if row.size() == 3:
+			lines.append("، ".join(row))
+			row = []
+	if not row.is_empty():
+		lines.append(row[0])
+	return "لا أحد" if lines.is_empty() else "\n".join(lines)
+
+func _cycle_formation() -> void:
+	formation = (formation + 1) % 3
+	_refresh_ui()
+
+func _attack() -> void:
+	report = state.attack(formation, Time.get_unix_time_from_system())
+	state.save_game()
+	_refresh_village()
+	_show_battle()
+	_refresh_ui()
+
+## Two lines march at each other away from the village, then the fallen drop.
+func _show_battle() -> void:
+	var center := Vector3(22, 0, 22)
+	var right := cam.basis.x
+	var deep := Vector3(1, 0, 1).normalized()
+	marker.visible = false
+	cam.position = center + right * 3.0 + cam.basis.z * 40.0
+	for side in [-1, 1]:
+		var army: Dictionary = report.sent if side < 0 else State.Battle.camp_army(report.level)
+		var alive: Dictionary = report.left if side < 0 else report.enemy
+		var n := 0
+		for k in army:
+			for i in mini(army[k], 16):
+				var unit := Node3D.new()
+				field.add_child(unit)
+				Art.soldier(unit, k, Vector3.ZERO)
+				var row: Vector3 = deep * ((n % 8) - 3.5) * 0.8
+				unit.position = center + row + right * side * (4.0 + n / 8)
+				var tween := unit.create_tween()
+				tween.tween_property(unit, "position", center + row + right * side * (0.4 + 0.6 * (n / 8)), 2.5)
+				if i >= alive.get(k, 0):
+					tween.tween_property(unit, "scale", Vector3(1, 0.1, 1), 0.6)
+				n += 1
+	if report.level >= 3:
+		for i in 9:
+			Art.box(field, Vector3(0.5, 1.2, 0.8), "8b8984", center + right * 5.5 + deep * (i - 4) * 0.8 + Vector3(0, 0.6, 0))
+
+func _show_report() -> void:
+	_label(panel, "انتصار!" if report.won else "هزيمة - انسحب جيشك")
+	_label(panel, "جولات القتال: %d" % report.rounds)
+	var lost := {}
+	for k in report.sent:
+		lost[k] = report.sent[k] - report.left.get(k, 0)
+	_label(panel, "خسائرك:\n" + _list(lost))
+	_label(panel, "بقي للعدو:\n" + _list(report.enemy))
+	if report.won:
+		_label(panel, "الغنائم:\n" + _price(report.loot))
+	_button(panel, "العودة للقرية", _leave_battle)
+
+func _end_battle() -> void:
+	report = {}
+	_clear(field)
+	_move(Vector3.ZERO)
+
+func _leave_battle() -> void:
+	_end_battle()
 	_refresh_ui()
 
 func _demolish() -> void:
@@ -345,7 +432,7 @@ func _notification(what: int) -> void:
 		state.save_game()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not playing:
+	if not playing or not report.is_empty():
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
