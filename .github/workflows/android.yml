@@ -24,7 +24,7 @@ jobs:
         run: |
           mkdir -p ~/.config/godot
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-4.3.tres
-          keytool -genkeypair -keystore $RUNNER_TEMP/debug.keystore -alias androiddebugkey -storepass android -keypass android -keyalg RSA -validity 10000 -dname "CN=Android Debug"
+          if [ -f debug.keystore ]; then cp debug.keystore $RUNNER_TEMP/; else keytool -genkeypair -keystore $RUNNER_TEMP/debug.keystore -alias androiddebugkey -storepass android -keypass android -keyalg RSA -validity 10000 -dname "CN=Android Debug"; fi
       - name: Import and test
         run: |
           godot --headless --import
