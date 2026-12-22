@@ -1,0 +1,13 @@
+# Roadmap
+- [ ] M1 menu, village, construction, save (awaiting verification)
+- [ ] M2 terrain and construction
+- [ ] M3 economy
+- [ ] M4 population
+- [ ] M5 army
+- [ ] M6 combat
+- [ ] M7 world map
+- [ ] M8 AI
+- [ ] M9 campaign, research
+- [ ] M10 save slots, simulation
+- [ ] M11 polish, localization
+- [ ] M12 optimization, release
