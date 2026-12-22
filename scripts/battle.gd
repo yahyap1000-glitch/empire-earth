@@ -16,25 +16,25 @@ static func camp_army(level: int) -> Dictionary:
 		army["heavy"] = level - 4
 	return army
 
-static func fight(units: Dictionary, army: Dictionary, defenders: Dictionary, wall: float, formation: int) -> Dictionary:
-	var a := _pool(units, army)
-	var d := _pool(units, defenders)
+static func fight(au: Dictionary, du: Dictionary, army: Dictionary, defenders: Dictionary, wall: float, formation: int) -> Dictionary:
+	var a := _pool(au, army)
+	var d := _pool(du, defenders)
 	var start := _total(a)
 	var f: Dictionary = FORMATIONS[formation]
 	var walls: float = 1.0 if army.get("catapult", 0) > 0 else wall
 	var rounds := 0
 	while rounds < 40 and _total(d) > 0.0 and _total(a) > start * 0.35:
-		var to_d := _damage(units, a, d, f.atk, walls)
-		var to_a := _damage(units, d, a, 1.0, f.def)
+		var to_d := _damage(au, du, a, d, f.atk, walls)
+		var to_a := _damage(du, au, d, a, 1.0, f.def)
 		_apply(d, to_d)
 		_apply(a, to_a)
 		rounds += 1
 	var left := {}
 	for k in a:
-		left[k] = ceili(a[k] / units[k].hp)
+		left[k] = ceili(a[k] / au[k].hp)
 	var enemy := {}
 	for k in d:
-		enemy[k] = ceili(d[k] / units[k].hp)
+		enemy[k] = ceili(d[k] / du[k].hp)
 	return {"won": _total(d) <= 0.0, "rounds": rounds, "left": left, "enemy": enemy}
 
 static func _pool(units: Dictionary, army: Dictionary) -> Dictionary:
@@ -50,14 +50,14 @@ static func _total(pool: Dictionary) -> float:
 		sum += pool[k]
 	return sum
 
-static func _damage(units: Dictionary, from: Dictionary, to: Dictionary, atk: float, def: float) -> Dictionary:
+static func _damage(fu: Dictionary, tu: Dictionary, from: Dictionary, to: Dictionary, atk: float, def: float) -> Dictionary:
 	var out := {}
 	var total := _total(to)
 	for t in to:
 		out[t] = 0.0
 		for k in from:
 			var bonus := 1.5 if t in BEATS.get(k, []) else 1.0
-			out[t] += ceilf(from[k] / units[k].hp) * units[k].atk * atk * bonus * (to[t] / total) * 10.0 / (10.0 + units[t].def * def)
+			out[t] += ceilf(from[k] / fu[k].hp) * fu[k].atk * atk * bonus * (to[t] / total) * 10.0 / (10.0 + tu[t].def * def)
 	return out
 
 static func _apply(pool: Dictionary, damage: Dictionary) -> void:

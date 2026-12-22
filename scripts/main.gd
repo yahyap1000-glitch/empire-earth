@@ -10,7 +10,8 @@ var playing := false
 var selected := ""
 var confirm_cell := ""
 var goods := 0
-var show_army := false
+var view := ""
+var military := false
 var formation := 0
 var report := {}
 var field := Node3D.new()
@@ -101,8 +102,58 @@ func _small(b: Button) -> void:
 	b.custom_minimum_size = Vector2(290, 66)
 	b.add_theme_font_size_override("font_size", 20)
 
-func _toggle_army() -> void:
-	show_army = not show_army
+func _open(which: String) -> void:
+	view = "" if view == which else which
+	_refresh_ui()
+
+func _switch_build() -> void:
+	military = not military
+	_refresh_ui()
+
+func _bar(parent: Node, text: String, action: Callable) -> void:
+	var b := _button(parent, text, action)
+	b.custom_minimum_size.x = 84
+	b.add_theme_font_size_override("font_size", 20)
+
+func _quest(q: Array, index: int) -> void:
+	var done: int = mini(State.Campaign.progress(state, q), q[4])
+	var text := "%s\n%d / %d - مكافأة %d ذهب" % [q[1], done, q[4], q[5]]
+	_button(panel, text, _claim.bind(index), done >= q[4]).add_theme_font_size_override("font_size", 20)
+
+func _show_missions() -> void:
+	if state.mission < State.Campaign.MAIN.size():
+		var q: Array = State.Campaign.MAIN[state.mission]
+		_label(panel, State.Campaign.CHAPTERS[q[0]])
+		_quest(q, -1)
+	else:
+		_label(panel, "أكملت الحملة. المجد لك!")
+	_label(panel, "مهام جانبية")
+	for i in State.Campaign.SIDE.size():
+		if not i in state.side:
+			_quest(State.Campaign.SIDE[i], i)
+
+func _claim(index: int) -> void:
+	if state.claim(index):
+		state.save_game()
+	_refresh_ui()
+
+func _show_research() -> void:
+	if state.level_of("academy") == 0:
+		_label(panel, "ابنِ الأكاديمية أولاً")
+		return
+	if not state.research.is_empty():
+		_label(panel, "جارٍ بحث %s: %d ث" % [State.Campaign.TECHS[state.research.id], ceili(state.research.done - state.last)])
+	var grid := _grid(2)
+	for id in State.Campaign.TECHS:
+		var tier := state.tier(id)
+		var c := state.tech_cost(id)
+		var text := "%s %d/3 - %s\n%s" % [State.Campaign.TECHS[id], tier, State.Campaign.EFFECTS[id], "مكتمل" if tier == 3 else _price(c)]
+		var ok: bool = state.research.is_empty() and tier < 3 and state.res.gold >= c.gold and state.res.iron >= c.iron
+		_small(_button(grid, text, _study.bind(id), ok))
+
+func _study(id: String) -> void:
+	if state.study(id, Time.get_unix_time_from_system()):
+		state.save_game()
 	_refresh_ui()
 
 func _train(unit: String) -> void:
@@ -229,11 +280,19 @@ func _refresh_ui() -> void:
 	if not report.is_empty():
 		_show_report()
 		return
-	var bar := _grid(3)
-	_button(bar, "حفظ", state.save_game).custom_minimum_size.x = 144
-	_button(bar, "القائمة", func(): state.save_game(); _menu()).custom_minimum_size.x = 144
-	_button(bar, "الجيش", _toggle_army).custom_minimum_size.x = 144
-	if show_army:
+	var bar := _grid(5)
+	_bar(bar, "حفظ", state.save_game)
+	_bar(bar, "القائمة", func(): state.save_game(); _menu())
+	_bar(bar, "الجيش", _open.bind("army"))
+	_bar(bar, "المهام", _open.bind("missions"))
+	_bar(bar, "الأبحاث", _open.bind("research"))
+	if view == "missions":
+		_show_missions()
+		return
+	if view == "research":
+		_show_research()
+		return
+	if view == "army":
 		var total := 0
 		for k in state.army:
 			total += state.army[k]
@@ -246,9 +305,10 @@ func _refresh_ui() -> void:
 		return
 	var free := state.busy() < State.BUILDERS
 	if not state.buildings.has(selected):
+		_button(panel, "◄ مبانٍ عسكرية" if not military else "◄ مبانٍ اقتصادية", _switch_build)
 		var grid := _grid(2)
 		for type in State.DEFS:
-			if type != "hall":
+			if type != "hall" and (type in ["wall", "tower", "barracks", "range", "stable", "siege"]) == military:
 				var text := "%s\n%s" % [State.DEFS[type].name, _price(state.cost(type, 0))]
 				_small(_button(grid, text, _build.bind(type), free and _afford(type, 0)))
 		return
@@ -281,7 +341,7 @@ func _refresh_ui() -> void:
 	if b.done > 0.0:
 		_label(panel, "جارٍ البناء: %d ث" % ceili(b.done - state.last))
 	elif b.level < State.MAX_LEVEL:
-		_label(panel, "الترقية: %s - %d ث" % [_price(state.cost(b.type, b.level)), d.time * (b.level + 1)])
+		_label(panel, "الترقية: %s - %d ث" % [_price(state.cost(b.type, b.level)), state.build_time(b.type, b.level)])
 		_button(panel, "ترقية", _build.bind(b.type), free and _afford(b.type, b.level))
 	if b.type != "hall" and b.done == 0.0:
 		_button(panel, "تأكيد الهدم" if confirm_cell == selected else "هدم (استرداد النصف)", _demolish)
@@ -545,7 +605,7 @@ func _ground(screen: Vector2):
 
 func _tap(screen: Vector2) -> void:
 	confirm_cell = ""
-	show_army = false
+	view = ""
 	var p = _ground(screen)
 	if p == null:
 		return

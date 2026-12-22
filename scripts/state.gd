@@ -3,6 +3,7 @@ extends RefCounted
 
 const Battle = preload("res://scripts/battle.gd")
 const AI = preload("res://scripts/ai.gd")
+const Campaign = preload("res://scripts/campaign.gd")
 const VERSION := 1
 const World = preload("res://scripts/world.gd")
 const PATH := "user://save.json"
@@ -25,6 +26,7 @@ const UNITS := {
 	"catapult": {"name": "منجنيق", "at": "siege", "hp": 120, "atk": 40, "def": 4, "speed": 0.5, "cost": {"wood": 150, "iron": 60, "gold": 30}, "time": 40, "beats": "الأسوار"},
 }
 const DEFS := {
+	"academy": {"name": "أكاديمية", "produces": "", "rate": 0.0, "cost": {"wood": 200, "stone": 200}, "time": 25, "color": "888888"},
 	"wall": {"name": "سور", "produces": "", "rate": 0.0, "cost": {"stone": 200, "wood": 60}, "time": 20, "color": "888888"},
 	"tower": {"name": "برج مراقبة", "produces": "", "rate": 0.0, "cost": {"stone": 120, "wood": 100, "iron": 40}, "time": 20, "color": "888888"},
 	"barracks": {"name": "ثكنة", "produces": "", "rate": 0.0, "cost": {"wood": 120, "stone": 80}, "time": 15, "color": "777777"},
@@ -51,6 +53,11 @@ var realms := {}
 var raid := {}
 var difficulty := 1
 var next_ai := 0.0
+var tech := {}
+var research := {}
+var mission := 0
+var side := []
+var repelled := 0
 var army := {}
 var queue := []  # {unit, done}, sorted per training building
 
@@ -61,6 +68,11 @@ func new_game(now: float) -> void:
 	tax = 1
 	owned = [World.HOME]
 	_reset_world(now)
+	tech = {}
+	research = {}
+	mission = 0
+	side = []
+	repelled = 0
 	army = {}
 	queue = []
 
@@ -69,7 +81,7 @@ func capacity() -> float:
 	for b in buildings.values():
 		if b.type == "store":
 			total += 500.0 * b.level
-	return total
+	return total * (1.0 + 0.2 * tier("logistics"))
 
 func cost(type: String, level: int) -> Dictionary:
 	var out := {}
@@ -92,7 +104,7 @@ func start(cell: String, type: String, now: float) -> bool:
 			return false
 	for k in c:
 		res[k] -= c[k]
-	b.done = now + DEFS[b.type].time * (b.level + 1)
+	b.done = now + build_time(b.type, b.level)
 	buildings[cell] = b
 	return true
 
@@ -123,6 +135,10 @@ func tick(now: float) -> bool:
 				queue.erase(q)
 				changed = true
 	last = maxf(last, now)
+	if not research.is_empty() and research.done <= now:
+		tech[research.id] = tier(research.id) + 1
+		research = {}
+		changed = true
 	return changed
 
 ## Food is consumed by workshops; with none left, other production halves.
@@ -141,7 +157,7 @@ func _apply(seconds: float, fed: float) -> void:
 		var k: String = DEFS[b.type].produces
 		if k == "" or k == "food" or b.level == 0:
 			continue
-		var mult: float = TAXES[tax].gold if k == "gold" else TAXES[tax].work * staff()
+		var mult: float = TAXES[tax].gold * (1.0 + 0.15 * tier("economy")) if k == "gold" else TAXES[tax].work * staff()
 		res[k] = minf(cap, res[k] + DEFS[b.type].rate * b.level * mult * bonus(k) * fed * seconds)
 
 func population() -> int:
@@ -166,7 +182,7 @@ func food_rate() -> float:
 	var total := 0.0
 	for b in buildings.values():
 		if b.type == "farm":
-			total += DEFS.farm.rate * b.level * TAXES[tax].work * staff() * bonus("food")
+			total += DEFS.farm.rate * b.level * TAXES[tax].work * staff() * bonus("food") * (1.0 + 0.15 * tier("agri"))
 		elif not b.type in ["hall", "wall"]:
 			total -= EAT * b.level
 	for k in army:
@@ -196,7 +212,7 @@ func train(unit: String, now: float) -> bool:
 			start_at = maxf(start_at, q.done)
 	for k in u.cost:
 		res[k] -= u.cost[k]
-	queue.append({"unit": unit, "done": start_at + u.time / (1.0 + 0.2 * (level - 1))})
+	queue.append({"unit": unit, "done": start_at + u.time / (1.0 + 0.2 * (level - 1)) * (1.0 - 0.1 * tier("logistics"))})
 	return true
 
 func queued(at: String) -> int:
@@ -213,7 +229,7 @@ func reachable(target: int) -> bool:
 func attack(target: int, formation: int, now: float) -> Dictionary:
 	tick(now)
 	var level := level_at(target)
-	var result := Battle.fight(UNITS, army, Battle.camp_army(level), 1.4 if level >= 3 else 1.0, formation)
+	var result := Battle.fight(boosted(), UNITS, army, Battle.camp_army(level), 1.4 if level >= 3 else 1.0, formation)
 	result["sent"] = army.duplicate()
 	result["level"] = level
 	army = result.left.duplicate()
@@ -256,11 +272,12 @@ func _defend(now: float) -> String:
 	var attackers := Battle.camp_army(clampi(owned.size() / 3 + difficulty, 1, 8))
 	var defenders := army.duplicate()
 	defenders["archer"] = defenders.get("archer", 0) + 3 * level_of("tower")
-	var result := Battle.fight(UNITS, attackers, defenders, 1.0 + 0.3 * level_of("wall"), 0)
+	var result := Battle.fight(UNITS, boosted(), attackers, defenders, 1.0 + (0.3 + 0.1 * tier("defense")) * level_of("wall"), 0)
 	for k in army:
 		army[k] = mini(army[k], result.enemy.get(k, 0))
 	var who: String = World.OWNERS[by].name
 	if not result.won:
+		repelled += 1
 		res.gold = minf(capacity(), res.gold + 50)
 		return "صددت هجوم %s! +50 ذهب" % who
 	if target != World.HOME:
@@ -270,6 +287,51 @@ func _defend(now: float) -> String:
 	for k in res:
 		res[k] *= 0.7
 	return "%s نهبت قريتك" % who
+
+func tier(id: String) -> int:
+	return tech.get(id, 0)
+
+func build_time(type: String, level: int) -> float:
+	return DEFS[type].time * (level + 1) * (1.0 - 0.15 * tier("construction"))
+
+## Player units with research bonuses applied.
+func boosted() -> Dictionary:
+	var out := UNITS.duplicate(true)
+	for k in out:
+		var mult := 1.0 + 0.1 * tier(Campaign.BRANCH[k])
+		out[k].atk *= mult
+		out[k].def *= mult
+	return out
+
+func tech_cost(id: String) -> Dictionary:
+	return {"gold": 100 * (tier(id) + 1), "iron": 60 * (tier(id) + 1)}
+
+## One research at a time; needs an academy, three tiers each.
+func study(id: String, now: float) -> bool:
+	tick(now)
+	if level_of("academy") == 0 or not research.is_empty() or tier(id) >= 3:
+		return false
+	var c := tech_cost(id)
+	if res.gold < c.gold or res.iron < c.iron:
+		return false
+	res.gold -= c.gold
+	res.iron -= c.iron
+	research = {"id": id, "done": now + 45.0 * (tier(id) + 1) / level_of("academy")}
+	return true
+
+## index -1 is the current story mission, otherwise a side quest.
+func claim(index: int) -> bool:
+	if index < 0 and mission >= Campaign.MAIN.size() or index in side:
+		return false
+	var q: Array = Campaign.MAIN[mission] if index < 0 else Campaign.SIDE[index]
+	if Campaign.progress(self, q) < q[4]:
+		return false
+	res.gold = minf(capacity(), res.gold + q[5])
+	if index < 0:
+		mission += 1
+	else:
+		side.append(index)
+	return true
 
 func market_level() -> int:
 	var best := 0
@@ -301,7 +363,7 @@ func save_game(path := PATH) -> bool:
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax, "owned": owned, "owners": owners, "realms": realms, "raid": raid, "difficulty": difficulty, "army": army, "queue": queue}))
+	f.store_string(JSON.stringify({"version": VERSION, "res": res, "buildings": buildings, "last": last, "tax": tax, "owned": owned, "owners": owners, "realms": realms, "raid": raid, "difficulty": difficulty, "tech": tech, "research": research, "mission": mission, "side": side, "repelled": repelled, "army": army, "queue": queue}))
 	f.close()
 	if _read(path) != null:
 		DirAccess.copy_absolute(path, path + ".bak")
@@ -324,6 +386,13 @@ func load_game(path := PATH) -> bool:
 				realms = d.realms
 				raid = d.raid
 				difficulty = clampi(int(d.difficulty), 0, 2)
+			tech = {}
+			for k in d.get("tech", {}):
+				tech[k] = int(d.tech[k])
+			research = d.get("research", {})
+			mission = int(d.get("mission", 0))
+			side = d.get("side", []).map(func(i): return int(i))
+			repelled = int(d.get("repelled", 0))
 			army = {}
 			for k in d.get("army", {}):
 				if UNITS.has(k):

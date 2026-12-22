@@ -75,6 +75,10 @@ static func building(p: Node, type: String, level: int, at: Vector3) -> void:
 		return
 	var h := 0.45 + 0.1 * level
 	match type:
+		"academy":
+			house(p, at, 1.3, h + 0.2, 1.1, "e8e2d0", "2f4a7a")
+			cone(p, 0.3, 0.3, 0.4, "e8e2d0", at + Vector3(0, h + 0.8, 0))
+			cone(p, 0.36, 0.0, 0.4, "f2c84b", at + Vector3(0, h + 1.2, 0))
 		"wall":
 			for side in [-0.75, 0.75]:
 				box(p, Vector3(1.7, h, 0.22), "9b978e", at + Vector3(0, h / 2, side))
