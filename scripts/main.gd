@@ -10,6 +10,7 @@ var playing := false
 var selected := ""
 var confirm_cell := ""
 var goods := 0
+var people := Node3D.new()
 var cam := Camera3D.new()
 var focus := Vector3.ZERO
 var houses := Node3D.new()
@@ -25,6 +26,7 @@ var autosave := 0.0
 func _ready() -> void:
 	_world()
 	add_child(houses)
+	add_child(people)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	layer.add_child(ui)
@@ -74,7 +76,7 @@ func _button(parent: Node, text: String, action: Callable, enabled := true) -> v
 	var b := Button.new()
 	b.text = text
 	b.disabled = not enabled
-	b.custom_minimum_size = Vector2(440, 64)
+	b.custom_minimum_size = Vector2(440, 60)
 	b.pressed.connect(action)
 	parent.add_child(b)
 
@@ -132,6 +134,7 @@ func _play(load_save: bool) -> void:
 	playing = true
 	selected = ""
 	marker.visible = false
+	_clear(people)
 	_refresh_village()
 	_refresh_ui()
 
@@ -163,6 +166,9 @@ func _refresh_ui() -> void:
 	top.text = "   ".join(line) + "   السعة %d" % state.capacity()
 	var net := state.food_rate()
 	top.text += "\nالغذاء %+.1f/ث" % net
+	top.text += "   السكان %d / الوظائف %d" % [state.population(), state.jobs()]
+	if state.staff() < 1.0:
+		top.text += " - ابنِ بيوتاً!"
 	if net < 0.0 and state.res.food < 1.0:
 		top.text += " - مجاعة! الإنتاج إلى النصف"
 	_clear(panel)
@@ -183,6 +189,8 @@ func _refresh_ui() -> void:
 		_label(panel, "الإنتاج: %.1f %s/ث" % [d.rate * b.level, State.NAMES[d.produces]])
 	elif b.type == "store":
 		_label(panel, "يزيد السعة 500 لكل مستوى")
+	elif b.type == "house":
+		_label(panel, "يضيف 5 سكان لكل مستوى")
 	if b.type == "hall":
 		_button(panel, "الضرائب: " + State.TAXES[state.tax].name, _cycle_tax)
 	if b.type == "market" and b.level > 0:
@@ -242,6 +250,7 @@ func _demolish() -> void:
 func _process(delta: float) -> void:
 	if not playing:
 		return
+	_walk(delta)
 	clock += delta
 	autosave += delta
 	if clock >= 1.0:
@@ -254,6 +263,28 @@ func _process(delta: float) -> void:
 	if autosave >= 30.0:
 		autosave = 0.0
 		state.save_game()
+
+## Citizens walk along the grid lines, so they never cross a building.
+func _corner() -> Vector3:
+	var cell: String = state.buildings.keys().pick_random()
+	return _pos(cell) + Vector3([-1, 1].pick_random(), 0, [-1, 1].pick_random()) * (SIZE / 2)
+
+func _walk(delta: float) -> void:
+	var wanted := mini(state.population(), 24)
+	while people.get_child_count() < wanted:
+		var person := Art.person(people, people.get_child_count())
+		person.position = _corner()
+		person.set_meta("goal", _corner())
+	for i in people.get_child_count():
+		var person: Node3D = people.get_child(i)
+		person.visible = i < wanted
+		var goal: Vector3 = person.get_meta("goal")
+		var via := Vector3(goal.x, 0, person.position.z)
+		if absf(person.position.x - goal.x) < 0.01:
+			via = goal
+		person.position = person.position.move_toward(via, delta * 0.8)
+		if person.position.is_equal_approx(goal):
+			person.set_meta("goal", _corner())
 
 func _notification(what: int) -> void:
 	if playing and what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_WM_GO_BACK_REQUEST]:

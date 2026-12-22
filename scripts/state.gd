@@ -12,6 +12,7 @@ const OFFLINE_CAP := 8 * 3600
 const TAXES := [{"name": "منخفضة", "gold": 0.5, "work": 1.15}, {"name": "عادية", "gold": 1.0, "work": 1.0}, {"name": "مرتفعة", "gold": 1.8, "work": 0.8}]
 const EAT := 0.15
 const DEFS := {
+	"house": {"name": "بيت سكني", "produces": "", "rate": 0.0, "cost": {"wood": 50, "stone": 30}, "time": 8, "color": "d8cbb0"},
 	"market": {"name": "سوق", "produces": "", "rate": 0.0, "cost": {"wood": 120, "stone": 100}, "time": 20, "color": "a33f6b"},
 	"hall": {"name": "دار البلدية", "produces": "gold", "rate": 0.2, "cost": {"wood": 200, "stone": 200}, "time": 30, "color": "b5523b"},
 	"farm": {"name": "مزرعة", "produces": "food", "rate": 1.0, "cost": {"wood": 60, "stone": 20}, "time": 10, "color": "d9b44a"},
@@ -101,14 +102,32 @@ func _apply(seconds: float, fed: float) -> void:
 		var k: String = DEFS[b.type].produces
 		if k == "" or k == "food" or b.level == 0:
 			continue
-		var mult: float = TAXES[tax].gold if k == "gold" else TAXES[tax].work
+		var mult: float = TAXES[tax].gold if k == "gold" else TAXES[tax].work * staff()
 		res[k] = minf(cap, res[k] + DEFS[b.type].rate * b.level * mult * fed * seconds)
+
+func population() -> int:
+	var total := 5
+	for b in buildings.values():
+		if b.type == "house":
+			total += 5 * b.level
+	return total
+
+func jobs() -> int:
+	var total := 0
+	for b in buildings.values():
+		if not b.type in ["hall", "house"]:
+			total += 2 * b.level
+	return total
+
+## Share of jobs that are filled; scales all workplace output.
+func staff() -> float:
+	return 1.0 if jobs() == 0 else minf(1.0, float(population()) / jobs())
 
 func food_rate() -> float:
 	var total := 0.0
 	for b in buildings.values():
 		if b.type == "farm":
-			total += DEFS.farm.rate * b.level * TAXES[tax].work
+			total += DEFS.farm.rate * b.level * TAXES[tax].work * staff()
 		elif b.type != "hall":
 			total -= EAT * b.level
 	return total

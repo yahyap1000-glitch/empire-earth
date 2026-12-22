@@ -40,12 +40,25 @@ static func house(p: Node, at: Vector3, w: float, h: float, d: float, wall: Stri
 	for z in [-d / 4, d / 4]:
 		box(p, Vector3(0.04, 0.18, 0.18), "2b3a55", at + Vector3(w / 2, h * 0.6, z))
 
+static func person(p: Node, index: int) -> Node3D:
+	var root := Node3D.new()
+	p.add_child(root)
+	var shirt: String = ["b03a2e", "2e5fb0", "c9a227", "6b4a8a"][index % 4]
+	cone(root, 0.13, 0.08, 0.3, shirt, Vector3(0, 0.2, 0))
+	var head := SphereMesh.new()
+	head.radius = 0.08
+	head.height = 0.16
+	part(root, head, "e0ac7e", Vector3(0, 0.43, 0))
+	return root
+
 static func building(p: Node, type: String, level: int, at: Vector3) -> void:
 	if level == 0:
 		box(p, Vector3(1.5, 0.15, 1.5), "8a7a60", at + Vector3(0, 0.1, 0))
 		return
 	var h := 0.45 + 0.1 * level
 	match type:
+		"house":
+			house(p, at, 0.9, h, 0.9, "e3d5b8", "b5652f")
 		"hall":
 			house(p, at + Vector3(-0.2, 0, 0.1), 1.1, h + 0.2, 1.3, "d8cbb0", "8c2f23")
 			cone(p, 0.32, 0.32, h + 1.0, "a9a39a", at + Vector3(0.55, (h + 1.0) / 2, -0.45))
