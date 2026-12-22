@@ -592,6 +592,8 @@ func _process(delta: float) -> void:
 	if not playing:
 		return
 	_walk(delta)
+	if not report.is_empty():
+		Art.animate(field, Time.get_ticks_msec() / 1000.0)
 	clock += delta
 	autosave += delta
 	if clock >= 1.0:
@@ -631,7 +633,11 @@ func _walk(delta: float) -> void:
 		var via := Vector3(goal.x, 0, person.position.z)
 		if absf(person.position.x - goal.x) < 0.01:
 			via = goal
+		var heading: Vector3 = via - person.position
+		if heading.length() > 0.01:
+			person.rotation.y = atan2(heading.x, heading.z)
 		person.position = person.position.move_toward(via, delta * 0.8)
+		Art.animate(person, Time.get_ticks_msec() / 1000.0)
 		if person.position.is_equal_approx(goal):
 			person.set_meta("goal", _corner())
 
@@ -659,6 +665,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			for i in touches:
 				if i != event.index:
 					other = touches[i]
+			cam.rotation.y += (event.position - event.relative - other).angle_to(event.position - other)
+			_move(Vector3.ZERO)
 			var ratio: float = touches[event.index].distance_to(other) / maxf(1.0, event.position.distance_to(other))
 			cam.size = clampf(cam.size * ratio, 8.0, 30.0)
 		else:
